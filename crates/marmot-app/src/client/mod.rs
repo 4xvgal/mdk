@@ -162,6 +162,28 @@ pub(crate) fn future_size<F: Future>(_: impl FnOnce() -> F) -> usize {
     std::mem::size_of::<F>()
 }
 
+// The worker scopes this mode to the command it is dispatching. Direct client
+// calls keep normal host admission, and a cancelled worker future cannot leave
+// the mode set for a subsequent command.
+tokio::task_local! {
+    pub(crate) static AUTOMATIC_GROUP_CHANGE_RETRY: bool;
+}
+
+/// Which admission gate a group change passes, for
+/// [`AppClient::group_change_refusal`] (mdk#2283).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroupChangeGate {
+    /// A change that prepares a commit: refused first while the group's own
+    /// commit is pending.
+    Commit,
+    /// An invite that may create a durable plan: it queues behind an active
+    /// invite plan for its group without passing either gate, and passes the
+    /// commit gate otherwise.
+    DurableInvite,
+    /// A disband request: the advisory gates alone.
+    Request,
+}
+
 fn self_update_waits_for_epoch_gap(open_since_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(open_since_ms) < EPOCH_GAP_SELF_UPDATE_HOLD_MS
 }
@@ -6973,6 +6995,74 @@ impl AppClient {
         Ok(true)
     }
 
+    /// The refusal a change to `group_id` would get from its admission gate
+    /// with no acknowledgement given, without spending one: the commit gate
+    /// ([`Self::ensure_group_commit_admitted`]) for [`GroupChangeGate::Commit`],
+    /// the advisory gates alone for [`GroupChangeGate::Request`]. A
+    /// [`GroupChangeGate::DurableInvite`] behind an active invite plan gets
+    /// none: [`Self::invite_members_with_plan`] queues it behind that plan
+    /// without either gate, and decides itself whether the group can still
+    /// take it. The runtime's bounded wait reads it before it retries a change
+    /// refused as catching up. Automatic retries also use the advisory gates
+    /// at admission time (mdk#2283).
+    pub(crate) fn group_change_refusal(
+        &self,
+        group_id: &GroupId,
+        gate: GroupChangeGate,
+    ) -> Result<(), AppError> {
+        self.ensure_group(group_id)?;
+        match gate {
+            GroupChangeGate::DurableInvite
+                if self.has_active_invite_plan_for_group(group_id)? =>
+            {
+                return Ok(());
+            }
+            GroupChangeGate::Commit | GroupChangeGate::DurableInvite => {
+                self.ensure_no_pending_commit(group_id)?;
+            }
+            GroupChangeGate::Request => {}
+        }
+        let epoch = self.runtime.group_record(group_id)?.epoch;
+        let now_ms = recovery::wall_now_ms()?;
+        if self.group_change_catching_up(group_id, epoch, now_ms)? {
+            return Err(AppError::GroupCatchingUp(hex::encode(group_id.as_slice())));
+        }
+        if !self
+            .commits_gating_group_change(group_id, now_ms)?
+            .is_empty()
+        {
+            return Err(AppError::GroupCommitUndelivered(hex::encode(
+                group_id.as_slice(),
+            )));
+        }
+        Ok(())
+    }
+
+    /// The undelivered commits that gate a change to `group_id`. A refusal
+    /// gates at once: it is final when it arrives, so a grace buys nothing
+    /// (mdk#2333). An owed commit gates once its grace ends.
+    fn commits_gating_group_change(
+        &self,
+        group_id: &GroupId,
+        now_ms: u64,
+    ) -> Result<Vec<marmot_session::UndeliveredCommit>, AppError> {
+        let now_secs = now_ms / 1_000;
+        Ok(self
+            .runtime
+            .undelivered_commits_in(group_id, None)?
+            .0
+            .into_iter()
+            .filter(|commit| {
+                !commit.refused_endpoints.is_empty()
+                    || commit_delivery_gates_change(
+                        commit.since.0,
+                        now_secs,
+                        self.commit_delivery_gate_grace_secs,
+                    )
+            })
+            .collect())
+    }
+
     /// Admit a group change that prepares a commit: none while the group's
     /// own last commit is pending (mdk#2332), then
     /// [`Self::ensure_group_change_admitted`]. The engine stages one commit at
@@ -7040,26 +7130,16 @@ impl AppClient {
     ///
     /// Application messages and leave are not gated: neither commits.
     fn ensure_group_change_admitted(&mut self, group_id: &GroupId) -> Result<(), AppError> {
+        if AUTOMATIC_GROUP_CHANGE_RETRY
+            .try_with(|retry| *retry)
+            .unwrap_or(false)
+        {
+            return self.group_change_refusal(group_id, GroupChangeGate::Request);
+        }
         let epoch = self.runtime.group_record(group_id)?.epoch;
         let now_ms = recovery::wall_now_ms()?;
         let catching_up = self.group_change_catching_up(group_id, epoch, now_ms)?;
-        let now_secs = now_ms / 1_000;
-        // A refusal gates at once: it is final when it arrives, so a grace
-        // buys nothing (mdk#2333). An owed commit gates once its grace ends.
-        let undelivered = self
-            .runtime
-            .undelivered_commits_in(group_id, None)?
-            .0
-            .into_iter()
-            .filter(|commit| {
-                !commit.refused_endpoints.is_empty()
-                    || commit_delivery_gates_change(
-                        commit.since.0,
-                        now_secs,
-                        self.commit_delivery_gate_grace_secs,
-                    )
-            })
-            .collect::<Vec<_>>();
+        let undelivered = self.commits_gating_group_change(group_id, now_ms)?;
         // Stale acknowledgements (another epoch, a commit they did not
         // cover) are discarded.
         let stale_ack = self
