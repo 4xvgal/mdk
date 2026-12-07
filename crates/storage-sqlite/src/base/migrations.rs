@@ -477,6 +477,8 @@ mod migration_0242_cache_schema_versions;
 mod migration_0243_chat_activity_anchors;
 #[path = "migrations/0244_sign_in_ciphersuite.rs"]
 mod migration_0244_sign_in_ciphersuite;
+#[path = "migrations/0245_widen_backup_recovery_keys.rs"]
+mod migration_0245_widen_backup_recovery_keys;
 
 const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -1795,6 +1797,12 @@ const MIGRATIONS: &[Migration] = &[
         name: "0244_sign_in_ciphersuite",
         suspend_foreign_keys: &[],
         apply: migration_0244_sign_in_ciphersuite::apply,
+    },
+    Migration {
+        version: 245,
+        name: "0245_widen_backup_recovery_keys",
+        suspend_foreign_keys: migration_0245_widen_backup_recovery_keys::SUSPEND_FOREIGN_KEYS,
+        apply: migration_0245_widen_backup_recovery_keys::apply,
     },
 ];
 
