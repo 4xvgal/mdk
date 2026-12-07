@@ -681,7 +681,13 @@ impl AccountDeviceSession {
     /// of [`Self::open`]: migration 47 preserves legacy rows so a large
     /// account's payload decoding does not extend the account-open critical
     /// path. The result contains aggregate counts only.
-    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "only test-support callers drive legacy row promotion directly"
+        )
+    )]
     pub fn promote_legacy_message_rows(
         &self,
         limit: usize,
@@ -689,7 +695,13 @@ impl AccountDeviceSession {
         Ok(self.storage.promote_legacy_message_rows(limit)?)
     }
 
-    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "only test-support callers mint key packages through the session"
+        )
+    )]
     pub async fn fresh_key_package(&mut self) -> Result<KeyPackage, EngineError> {
         tracing::debug!(
             target: TRACE_TARGET,
@@ -832,7 +844,13 @@ impl AccountDeviceSession {
             .list_maintenance_obligations_for_group(group_id)?)
     }
 
-    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "only test-support callers delete maintenance obligations directly"
+        )
+    )]
     pub fn delete_maintenance_obligation(&self, id: &MessageId) -> SessionResult<()> {
         Ok(self.storage.delete_maintenance_obligation(id)?)
     }
@@ -942,7 +960,13 @@ impl AccountDeviceSession {
 
     /// Accounts with a leaf in `group_id` that does not advertise
     /// `component_id`; empty when every leaf does.
-    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "only test-support callers query component support blockers"
+        )
+    )]
     pub fn app_component_support_blockers(
         &self,
         group_id: &GroupId,
@@ -1855,7 +1879,13 @@ impl AccountDeviceSession {
         Ok(self.collect_effects(vec![result]))
     }
 
-    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "only test-support callers ingest a single message directly"
+        )
+    )]
     pub async fn ingest(&mut self, msg: TransportMessage) -> SessionResult<IngestEffects> {
         tracing::debug!(
             target: TRACE_TARGET,
@@ -2494,7 +2524,13 @@ impl AccountDeviceSession {
         self.collect_effects(vec![])
     }
 
-    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "only test-support callers read the epoch through the session"
+        )
+    )]
     pub fn epoch(&self, group_id: &GroupId) -> Result<EpochId, EngineError> {
         self.engine.epoch(group_id)
     }
@@ -2985,7 +3021,13 @@ impl AccountDeviceSession {
         self.engine.withdraw_device_group_welcome(group_id)
     }
 
-    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "only test-support callers swap the convergence policy"
+        )
+    )]
     pub fn set_convergence_policy(
         &mut self,
         policy: CanonicalizationPolicy,

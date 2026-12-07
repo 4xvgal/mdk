@@ -1,8 +1,6 @@
 //! Integration tests for `#3974` Phase A2: multi-suite `cgka-engine` and the
 //! non-default `pq-ciphersuites-experimental` Cargo feature.
 
-#![allow(clippy::disallowed_methods)]
-
 use std::sync::{Arc, Mutex};
 
 use cgka_engine::account_identity_proof::{
@@ -236,6 +234,10 @@ fn builder_deduplicates_supported_ciphersuites_preserving_order() {
 }
 
 #[cfg(feature = "pq-ciphersuites-experimental")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the PQ tests read the stored group record and OpenMLS state the engine persisted"
+)]
 mod pq {
     use super::*;
     use std::path::Path;
